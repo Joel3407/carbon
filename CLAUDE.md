@@ -1,9 +1,18 @@
-# hopper-fc
+# Carbon
 
-Flight-computer firmware for a planned EDF (electric ducted fan) thrust-vector
-hopper, plus a host-side ground station. Teensy 4.1, C++ (Arduino framework,
-PlatformIO). No airframe, vanes, servos, ESC or fan exist yet: the only hardware
-is a Teensy 4.1 on a breadboard with the sensors below.
+A hopper that takes off, hovers and lands on thrust. v1 is an EDF (electric
+ducted fan) steered by four thrust vanes, v2 a hybrid motor, v3 a liquid engine.
+This repo holds the firmware (Teensy 4.1, C++, Arduino framework, PlatformIO),
+the ground station, the CAD and the docs. It was called `hopper-fc` until
+15 Dec 2026.
+
+**Start here:** `docs/PLAN.md` says which phase we're on and what's next. It is
+the source of truth. `docs/HARDWARE.md` holds parts, measurements, pins and
+what to buy.
+
+**Hardware today:** Teensy and sensors on a breadboard; ESC and fan run in a
+capped bench ramp only. Servos, legs, battery and SD card are on hand but
+untested. No airframe or vanes yet.
 
 ## Current code (`src/main.cpp`, ~800 lines)
 
@@ -33,16 +42,28 @@ is a Teensy 4.1 on a breadboard with the sensors below.
 - SD logging: `log_data()` is commented out.
 - LoRa telemetry: not started in `src/` (only in `archive/`).
 - Servo/ESC output, gains, `HOVER_BASE_US` and `ROLL_SIGN`/`PITCH_SIGN` are
-  untested; there is no hardware to test them on.
+  untested on hardware.
 
 ## Other directories
 
+- `cad/`: SolidCraft files, with STEP and 3MF in `cad/exports/`.
 - `ground-station/`: Python telemetry viewer and `test_parser.py`.
 - `tools/`: stand-alone sensor bring-up sketches (see `tools/README.md`).
 - `archive/`: older sketch for earlier hardware, not built.
+
+## Commands
+
+- Build: `pio run`
+- Flash: `pio run --target upload` (ask first, battery unplugged)
+- Serial monitor: `pio device monitor`
+- Ground station tests: `python3 ground-station/test_parser.py`
 
 ## Working notes
 
 - Prefer clean, debuggable code over clever code.
 - Ask about hardware specifics before assuming them.
-- Do not upload to the board or push without being asked.
+- Never route fan current through the INA219 (3.2 A max).
+- Do not flash the board or push without being asked.
+- When a phase test passes, tick it in `docs/PLAN.md` with the result and date,
+  and record measurements in `docs/HARDWARE.md`.
+- This repo is public: no personal or money details in it.

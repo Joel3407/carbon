@@ -1,8 +1,8 @@
-# Case study: hopper-fc, a flight-computer testbed for a thrust-vane hopper
+# Case study: Carbon (formerly hopper-fc), a flight-computer testbed for a thrust-vane hopper
 
 ## Summary
 
-hopper-fc is Teensy 4.1 firmware for a planned electric-ducted-fan hopper steered by four thrust vanes, plus a Python ground station that plots its telemetry. It is bench-tested only: sensors, telemetry and ground station work on my desk, and the only actuator connected is the ESC and fan, for a capped bench ramp. It demonstrates sensor bring-up, a fixed-rate control loop, a small serial protocol and host-side testing, and records plainly what is not verified.
+Carbon is Teensy 4.1 firmware for a planned electric-ducted-fan hopper steered by four thrust vanes, plus a Python ground station that plots its telemetry. It is bench-tested only: sensors, telemetry and ground station work on my desk, and the only actuator connected is the ESC and fan, for a capped bench ramp. It demonstrates sensor bring-up, a fixed-rate control loop, a small serial protocol and host-side testing, and records plainly what is not verified.
 
 ## The problem
 

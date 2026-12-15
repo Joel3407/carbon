@@ -1,16 +1,19 @@
-# hopper-fc
+# Carbon
 
 Flight-computer firmware for a planned electric-ducted-fan (EDF) hopper that
 steers with four thrust vanes, plus a Python ground station that plots its
 telemetry. The aim is a testbed for guidance, navigation and control code.
 
-**Current state:** the airframe, vanes and servos do not exist yet.
+Carbon was called `hopper-fc` until December 2026. The build plan is in
+[docs/PLAN.md](docs/PLAN.md) and the parts list in [docs/HARDWARE.md](docs/HARDWARE.md).
+
+**Current state:** the airframe and vanes do not exist yet, and the servos are untested.
 The hardware is a Teensy 4.1 on a breadboard with the sensors listed below,
 plus the ESC and fan described under Status. Nothing here has flown.
 
 ## Hardware
 
-Every row except the vane servos exists today.
+Everything here is on hand; the vane servos are not wired yet.
 
 | Part | Role | Connection |
 |---|---|---|
@@ -19,7 +22,7 @@ Every row except the vane servos exists today.
 | BMP580 barometer | Altitude | I2C, address 0x47 |
 | INA219 | Battery voltage and current | I2C, address 0x40 |
 | GY-GPS6MV2 GPS (NEO-6M class) | Position (read but not used yet) | `Serial1`, 9600 baud |
-| 4 vane servos (N/E/S/W) | Thrust-vector vanes | Planned, not built |
+| 4 vane servos (N/E/S/W) | Thrust-vector vanes | On hand, not wired or tested |
 | Flycolor 120A ESC | Fan throttle | Pin 6, shared ground |
 
 Pin assignments in the code (`src/main.cpp`):
@@ -124,4 +127,4 @@ second of the Teensy's two serial ports.
 
 - SD card logging (commented out).
 - LoRa radio telemetry.
-- Servos, vanes, airframe or flight.
+- Vanes, airframe or flight.
