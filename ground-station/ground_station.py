@@ -29,6 +29,9 @@ Author: Joel Boese
 import serial
 import struct
 import time
+import csv
+import os
+from datetime import datetime
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
@@ -51,8 +54,16 @@ MIN_SAFE_V = 19.8
 # Telemetry rate sent by the firmware (send_telemetry(), TELEM_PERIOD_MS = 100)
 TELEMETRY_HZ = 10
 
+# Link health thresholds (seconds since last good frame)
+STALE_AFTER = 1.5
+LOST_AFTER = 5.0
+RATE_WINDOW = 1.0
+
 # Plot history length (seconds)
 HISTORY_TIME = 30
+
+# Session logs live next to this script
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs')
 
 # State names
 STATE_NAMES = {
@@ -66,6 +77,46 @@ STATE_NAMES = {
 }
 
 # ==================== DATA STORAGE ====================
+
+class SessionLogger:
+    """Writes every received telemetry row to a timestamped CSV, flushed per row."""
+
+    COLUMNS = ['wall_time', 'elapsed_s', 'state', 'roll', 'pitch',
+               'altitude', 'throttle', 'voltage']
+
+    def __init__(self, log_dir=LOG_DIR):
+        os.makedirs(log_dir, exist_ok=True)
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        self.path = os.path.join(log_dir, f'session_{stamp}.csv')
+        suffix = 1
+        while os.path.exists(self.path):
+            self.path = os.path.join(log_dir, f'session_{stamp}_{suffix}.csv')
+            suffix += 1
+        self.file = open(self.path, 'w', newline='')
+        self.writer = csv.writer(self.file)
+        self.writer.writerow(self.COLUMNS)
+        self.file.flush()
+
+    def log(self, wall_time, elapsed, state, roll, pitch, altitude,
+            throttle, voltage):
+        wall = datetime.fromtimestamp(wall_time).isoformat(timespec='milliseconds')
+        self.writer.writerow([
+            wall,
+            f'{elapsed:.3f}',
+            state,
+            f'{roll:.4f}',
+            f'{pitch:.4f}',
+            f'{altitude:.4f}',
+            f'{throttle:.5f}',
+            f'{voltage:.3f}',
+        ])
+        self.file.flush()
+
+    def close(self):
+        if not self.file.closed:
+            self.file.flush()
+            self.file.close()
+
 
 class TelemetryData:
     """Stores incoming telemetry with time history"""
@@ -82,10 +133,15 @@ class TelemetryData:
         self.start_time = time.time()
         self.packet_count = 0
         self.last_update = 0
+        self.packet_times = deque(maxlen=200)
+        self.bad_frames = 0
+        self.serial_error = False
+        self.logger = None
         
     def add_packet(self, state, roll, pitch, altitude, throttle, voltage):
         """Add new telemetry packet"""
-        current_time = time.time() - self.start_time
+        now = time.time()
+        current_time = now - self.start_time
         
         self.time.append(current_time)
         self.state.append(state)
@@ -96,7 +152,45 @@ class TelemetryData:
         self.voltage.append(voltage)
         
         self.packet_count += 1
-        self.last_update = time.time()
+        self.last_update = now
+        self.packet_times.append(now)
+
+        if self.logger is not None:
+            self.logger.log(now, current_time, state, roll, pitch,
+                            altitude, throttle, voltage)
+
+    def rate_hz(self, now=None):
+        """Live packet rate over the last RATE_WINDOW seconds."""
+        if now is None:
+            now = time.time()
+        recent = [t for t in self.packet_times if now - t <= RATE_WINDOW]
+        if len(recent) < 2:
+            return 0.0
+        span = recent[-1] - recent[0]
+        if span <= 0:
+            return 0.0
+        return (len(recent) - 1) / span
+
+    def link_state(self, now=None):
+        """Return LIVE, STALE or LOST based on frame age and serial health."""
+        if now is None:
+            now = time.time()
+        if self.serial_error:
+            return 'LOST'
+        if self.last_update == 0:
+            return 'LOST'
+        age = now - self.last_update
+        if age > LOST_AFTER:
+            return 'LOST'
+        if age > STALE_AFTER:
+            return 'STALE'
+        return 'LIVE'
+
+    def link_health(self, now=None):
+        """Return (state, rate_hz) for the status line."""
+        if now is None:
+            now = time.time()
+        return self.link_state(now), self.rate_hz(now)
         
     def get_arrays(self):
         """Convert deques to numpy arrays for plotting"""
@@ -206,10 +300,11 @@ def serial_reader_thread(port):
                     pkt['throttle'],
                     pkt['voltage']
                 )
+            telemetry.bad_frames = parser.bad_frames
 
-    except serial.SerialException as e:
+    except (serial.SerialException, OSError) as e:
+        telemetry.serial_error = True
         print(f"Serial error: {e}")
-        sys.exit(1)
 
 # ==================== PLOTTING ====================
 
@@ -317,21 +412,30 @@ class RealtimePlotter:
             battery_pct = max(0, min(100, battery_pct))  # Clamp 0-100%
             battery_str = f"{latest['voltage']:5.2f} V  ({battery_pct:5.1f}%)"
         
+        link_state, rate_hz = telemetry.link_health()
+        low_battery = NO_BATTERY_V <= latest['voltage'] < MIN_SAFE_V
+
         status = f"""
 STATE: {state_name:10s}  |  TIME: {latest['time']:6.1f} s  |  PACKETS: {telemetry.packet_count}
+LINK:  {rate_hz:5.1f} Hz {link_state:5s}  |  BAD FRAMES: {telemetry.bad_frames}
 ROLL:  {latest['roll']:+6.1f}°  |  PITCH: {latest['pitch']:+6.1f}°
 ALT:   {latest['altitude']:6.2f} m  |  THROTTLE: {latest['throttle']*100:5.1f}%
 BATTERY: {battery_str}
         """
         self.status_text.set_text(status.strip())
-        
-        # Change background color based on state
-        if latest['state'] == 6:  # ABORT
-            self.fig.patch.set_facecolor('#ffcccc')
+
+        # Alert colours: red (abort / lost link / low battery), then yellow
+        # (stale link), then green (takeoff / hover)
+        if latest['state'] == 6 or link_state == 'LOST' or low_battery:
+            bg, fg = '#ffcccc', 'red'
+        elif link_state == 'STALE':
+            bg, fg = '#fff3b0', 'goldenrod'
         elif latest['state'] in [2, 3]:  # TAKEOFF or HOVER
-            self.fig.patch.set_facecolor('#ccffcc')
+            bg, fg = '#ccffcc', 'green'
         else:
-            self.fig.patch.set_facecolor('white')
+            bg, fg = 'white', 'black'
+        self.fig.patch.set_facecolor(bg)
+        self.status_text.set_color(fg)
             
     def start(self):
         """Start animation"""
@@ -348,6 +452,11 @@ def main():
 
     print("=== EDF HOPPER GROUND STATION ===")
     print(f"Connecting to {serial_port}...")
+
+    # Auto-log this session to a timestamped CSV
+    logger = SessionLogger()
+    telemetry.logger = logger
+    print(f"Logging to {logger.path}")
     
     # Start serial reader thread
     reader = threading.Thread(target=serial_reader_thread, args=(serial_port,), daemon=True)
@@ -372,7 +481,10 @@ def main():
     # Start real-time plotting
     print("Starting plots...")
     plotter = RealtimePlotter()
-    plotter.start()
+    try:
+        plotter.start()
+    finally:
+        logger.close()
 
 if __name__ == "__main__":
     try:

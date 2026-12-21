@@ -12,3 +12,6 @@ __pycache__/
 # clangd, generated per machine
 compile_commands.json
 .cache/
+
+# ground station session logs
+ground-station/logs/
