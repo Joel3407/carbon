@@ -92,6 +92,13 @@ class SessionLogger:
         while os.path.exists(self.path):
             self.path = os.path.join(log_dir, f'session_{stamp}_{suffix}.csv')
             suffix += 1
+        self.file = None
+        self.writer = None
+        self.closed = False
+        self.lock = threading.Lock()
+
+    def _open(self):
+        # Defer creating the file until the first packet arrives
         self.file = open(self.path, 'w', newline='')
         self.writer = csv.writer(self.file)
         self.writer.writerow(self.COLUMNS)
@@ -100,22 +107,31 @@ class SessionLogger:
     def log(self, wall_time, elapsed, state, roll, pitch, altitude,
             throttle, voltage):
         wall = datetime.fromtimestamp(wall_time).isoformat(timespec='milliseconds')
-        self.writer.writerow([
-            wall,
-            f'{elapsed:.3f}',
-            state,
-            f'{roll:.4f}',
-            f'{pitch:.4f}',
-            f'{altitude:.4f}',
-            f'{throttle:.5f}',
-            f'{voltage:.3f}',
-        ])
-        self.file.flush()
+        with self.lock:
+            if self.closed:
+                return
+            if self.file is None:
+                self._open()
+            self.writer.writerow([
+                wall,
+                f'{elapsed:.3f}',
+                state,
+                f'{roll:.4f}',
+                f'{pitch:.4f}',
+                f'{altitude:.4f}',
+                f'{throttle:.5f}',
+                f'{voltage:.3f}',
+            ])
+            self.file.flush()
 
     def close(self):
-        if not self.file.closed:
-            self.file.flush()
-            self.file.close()
+        with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            if self.file is not None and not self.file.closed:
+                self.file.flush()
+                self.file.close()
 
 
 class TelemetryData:
@@ -163,7 +179,7 @@ class TelemetryData:
         """Live packet rate over the last RATE_WINDOW seconds."""
         if now is None:
             now = time.time()
-        recent = [t for t in self.packet_times if now - t <= RATE_WINDOW]
+        recent = [t for t in list(self.packet_times) if now - t <= RATE_WINDOW]
         if len(recent) < 2:
             return 0.0
         span = recent[-1] - recent[0]
