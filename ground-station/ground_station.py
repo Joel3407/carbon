@@ -326,136 +326,204 @@ def serial_reader_thread(port):
 
 class RealtimePlotter:
     """Real-time telemetry plotting"""
-    
-    def __init__(self):
-        # Create figure with subplots
-        self.fig, self.axes = plt.subplots(3, 1, figsize=(12, 10))
-        self.fig.suptitle('EDF Hopper Telemetry', fontsize=16, fontweight='bold')
-        
+
+    # Colorblind-safe palette
+    ROLL_COLOR = '#d1495b'
+    PITCH_COLOR = '#2e86ab'
+    ALT_COLOR = '#2a9d8f'
+    THROTTLE_COLOR = '#e9a23b'
+    VOLTAGE_COLOR = '#7b6cd9'
+    CANVAS = '#f7f7f5'
+
+    # State badge colours: (face, edge, text)
+    STATE_STYLES = {
+        'PREFLIGHT': ('#e4e4e2', '#b5b5b0', '#333333'),
+        'ARMED':     ('#fff3c4', '#e0b74a', '#6b4e00'),
+        'TAKEOFF':   ('#d7f5dd', '#4ca66b', '#1c5b2e'),
+        'HOVER':     ('#d7f5dd', '#4ca66b', '#1c5b2e'),
+        'LANDING':   ('#dce9fb', '#5b8fd1', '#1f4472'),
+        'LANDED':    ('#e4e4e2', '#b5b5b0', '#333333'),
+        'ABORT':     ('#fbdada', '#d1495b', '#7a1522'),
+    }
+
+    def __init__(self, port=''):
+        plt.rcParams['font.size'] = 10
+
+        self.fig, self.axes = plt.subplots(
+            3, 1, figsize=(11, 9), sharex=True,
+            gridspec_kw={'height_ratios': [1, 1, 1]}
+        )
+        self.fig.patch.set_facecolor(self.CANVAS)
+        try:
+            self.fig.canvas.manager.set_window_title(f'EDF Hopper - {port}')
+        except Exception:
+            pass
+
+        self.fig.suptitle('EDF HOPPER TELEMETRY', fontsize=13, fontweight='bold',
+                          x=0.05, y=0.965, ha='left')
+
+        # Top-right status badge (state / link / packets)
+        self.badge_text = self.fig.text(
+            0.95, 0.955, '', ha='right', va='center', fontsize=10,
+            family='monospace',
+            bbox=dict(boxstyle='round,pad=0.4', facecolor='#e4e4e2',
+                      edgecolor='#b5b5b0', linewidth=1)
+        )
+        self._badge_style = None
+
         # Attitude plot
         self.ax_attitude = self.axes[0]
-        self.line_roll, = self.ax_attitude.plot([], [], 'r-', label='Roll', linewidth=2)
-        self.line_pitch, = self.ax_attitude.plot([], [], 'b-', label='Pitch', linewidth=2)
-        self.ax_attitude.set_ylabel('Angle (°)', fontsize=12)
-        self.ax_attitude.set_title('Attitude', fontweight='bold')
-        self.ax_attitude.legend(loc='upper right')
-        self.ax_attitude.grid(True, alpha=0.3)
+        self.ax_attitude.set_facecolor('white')
+        self.line_roll, = self.ax_attitude.plot(
+            [], [], color=self.ROLL_COLOR, label='Roll', linewidth=1.5)
+        self.line_pitch, = self.ax_attitude.plot(
+            [], [], color=self.PITCH_COLOR, label='Pitch', linewidth=1.5)
+        self.ax_attitude.axhline(0, color='#888888', linewidth=0.8, alpha=0.5)
+        self.ax_attitude.set_ylabel('Angle (deg)', fontsize=11)
+        self.ax_attitude.set_title('Attitude', fontweight='bold', loc='left', fontsize=11)
+        self.ax_attitude.legend(loc='upper right', frameon=False)
+        self.ax_attitude.grid(True, alpha=0.15)
         self.ax_attitude.set_ylim(-45, 45)
-        
+        self.ax_attitude.set_yticks(range(-45, 46, 15))
+
         # Altitude & Throttle plot
         self.ax_altitude = self.axes[1]
-        self.line_altitude, = self.ax_altitude.plot([], [], 'g-', label='Altitude', linewidth=2)
-        self.ax_altitude.set_ylabel('Altitude (m)', fontsize=12, color='g')
-        self.ax_altitude.tick_params(axis='y', labelcolor='g')
-        self.ax_altitude.set_title('Altitude & Throttle', fontweight='bold')
-        self.ax_altitude.grid(True, alpha=0.3)
+        self.ax_altitude.set_facecolor('white')
+        self.line_altitude, = self.ax_altitude.plot(
+            [], [], color=self.ALT_COLOR, label='Altitude', linewidth=1.5)
+        self.ax_altitude.set_ylabel('Altitude (m)', fontsize=11, color=self.ALT_COLOR)
+        self.ax_altitude.tick_params(axis='y', labelcolor=self.ALT_COLOR)
+        self.ax_altitude.set_title('Altitude & Throttle', fontweight='bold', loc='left', fontsize=11)
+        self.ax_altitude.grid(True, alpha=0.15)
         self.ax_altitude.set_ylim(-1, 10)
-        
-        # Twin axis for throttle
+
+        # Twin axis for throttle (shown in percent)
         self.ax_throttle = self.ax_altitude.twinx()
-        self.line_throttle, = self.ax_throttle.plot([], [], 'm-', label='Throttle', linewidth=2)
-        self.ax_throttle.set_ylabel('Throttle', fontsize=12, color='m')
-        self.ax_throttle.tick_params(axis='y', labelcolor='m')
-        self.ax_throttle.set_ylim(0, 1.2)
-        
+        self.line_throttle, = self.ax_throttle.plot(
+            [], [], color=self.THROTTLE_COLOR, label='Throttle', linewidth=1.5)
+        self.ax_throttle.set_ylabel('Throttle (%)', fontsize=11, color=self.THROTTLE_COLOR)
+        self.ax_throttle.tick_params(axis='y', labelcolor=self.THROTTLE_COLOR)
+        self.ax_throttle.set_ylim(0, 120)
+
+        self.ax_altitude.legend(
+            [self.line_altitude, self.line_throttle],
+            [self.line_altitude.get_label(), self.line_throttle.get_label()],
+            loc='upper right', frameon=False
+        )
+
         # Battery voltage plot
         self.ax_voltage = self.axes[2]
-        self.line_voltage, = self.ax_voltage.plot([], [], 'orange', linewidth=2)
-        self.ax_voltage.set_xlabel('Time (s)', fontsize=12)
-        self.ax_voltage.set_ylabel('Voltage (V)', fontsize=12)
-        self.ax_voltage.set_title('Battery Voltage', fontweight='bold')
-        self.ax_voltage.grid(True, alpha=0.3)
-        self.ax_voltage.axhline(y=MIN_SAFE_V, color='r', linestyle='--', label='Min Safe (19.8V)')
-        self.ax_voltage.legend(loc='lower left')
-        
-        # Status text
-        self.status_text = self.fig.text(0.02, 0.02, '', fontsize=10, family='monospace',
-                                         verticalalignment='bottom')
-        
-        plt.tight_layout()
-        
+        self.ax_voltage.set_facecolor('white')
+        self.line_voltage, = self.ax_voltage.plot(
+            [], [], color=self.VOLTAGE_COLOR, linewidth=1.5)
+        self.ax_voltage.set_xlabel('Time (s)', fontsize=11)
+        self.ax_voltage.set_ylabel('Voltage (V)', fontsize=11)
+        self.ax_voltage.set_title('Battery Voltage', fontweight='bold', loc='left', fontsize=11)
+        self.ax_voltage.grid(True, alpha=0.15)
+        self.ax_voltage.axhline(y=MIN_SAFE_V, color='#d1495b', linestyle='--',
+                                linewidth=1.2, alpha=0.8)
+        self.safe_label = self.ax_voltage.text(
+            0.995, MIN_SAFE_V, f'Min safe {MIN_SAFE_V:.1f} V',
+            transform=self.ax_voltage.get_yaxis_transform(),
+            ha='right', va='bottom', fontsize=9, color='#d1495b'
+        )
+
+        # Footer status band, outside the plots
+        self.status_text = self.fig.text(
+            0.05, 0.03, '', fontsize=10, family='monospace',
+            verticalalignment='bottom', color='#222222'
+        )
+
+        self.fig.subplots_adjust(left=0.08, right=0.92, top=0.91, bottom=0.19, hspace=0.28)
+
     def update(self, frame):
         """Update plots with new data"""
         data = telemetry.get_arrays()
         latest = telemetry.get_latest()
-        
+
         if latest is None or len(data['time']) < 2:
             return
-            
+
         # Update attitude plot
         self.line_roll.set_data(data['time'], data['roll'])
         self.line_pitch.set_data(data['time'], data['pitch'])
-        
+
         # Update altitude plot
         self.line_altitude.set_data(data['time'], data['altitude'])
-        self.line_throttle.set_data(data['time'], data['throttle'])
-        
+        self.line_throttle.set_data(data['time'], [t * 100 for t in data['throttle']])
+
         # Update voltage plot
         self.line_voltage.set_data(data['time'], data['voltage'])
-        
+
         # Auto-scale x-axis (last 30 seconds)
         if data['time'][-1] > HISTORY_TIME:
             xlim_min = data['time'][-1] - HISTORY_TIME
-            xlim_max = data['time'][-1] + 1
+            xlim_max = data['time'][-1]
         else:
             xlim_min = 0
             xlim_max = HISTORY_TIME
-            
-        self.ax_attitude.set_xlim(xlim_min, xlim_max)
-        self.ax_altitude.set_xlim(xlim_min, xlim_max)
+
         self.ax_voltage.set_xlim(xlim_min, xlim_max)
-        
+
         # Auto-scale altitude y-axis
         if len(data['altitude']) > 0:
             alt_max = max(data['altitude']) if max(data['altitude']) > 5 else 5
             self.ax_altitude.set_ylim(-0.5, alt_max * 1.2)
-        
+
         # Autoscale voltage axis over the visible window, always keeping the
-        # safe-limit line in view (a 0.9 V no-battery reading would otherwise
-        # be off the axis)
+        # safe-limit line and full-pack headroom in view
         visible = data['voltage'][data['time'] >= xlim_min]
         v_lo = min(visible.min(), MIN_SAFE_V)
-        v_hi = max(visible.max(), MIN_SAFE_V)
+        v_hi = max(visible.max(), MIN_SAFE_V, 25.4)
         pad = max(0.5, (v_hi - v_lo) * 0.1)
         self.ax_voltage.set_ylim(v_lo - pad, v_hi + pad)
 
-        # Update status text
+        # Status info
         state_name = STATE_NAMES.get(latest['state'], 'UNKNOWN')
         if latest['voltage'] < NO_BATTERY_V:
-            battery_str = f"NO BATTERY  ({latest['voltage']:5.2f} V)"
+            battery_str = f"NO BATTERY ({latest['voltage']:5.2f} V)"
         else:
             battery_pct = ((latest['voltage'] - MIN_SAFE_V) / (25.2 - MIN_SAFE_V)) * 100
-            battery_pct = max(0, min(100, battery_pct))  # Clamp 0-100%
-            battery_str = f"{latest['voltage']:5.2f} V  ({battery_pct:5.1f}%)"
-        
+            battery_pct = max(0, min(100, battery_pct))
+            battery_str = f"{latest['voltage']:5.2f} V ({battery_pct:5.1f}%)"
+
         link_state, rate_hz = telemetry.link_health()
         low_battery = NO_BATTERY_V <= latest['voltage'] < MIN_SAFE_V
 
-        status = f"""
-STATE: {state_name:10s}  |  TIME: {latest['time']:6.1f} s  |  PACKETS: {telemetry.packet_count}
-LINK:  {rate_hz:5.1f} Hz {link_state:5s}  |  BAD FRAMES: {telemetry.bad_frames}
-ROLL:  {latest['roll']:+6.1f}°  |  PITCH: {latest['pitch']:+6.1f}°
-ALT:   {latest['altitude']:6.2f} m  |  THROTTLE: {latest['throttle']*100:5.1f}%
-BATTERY: {battery_str}
-        """
-        self.status_text.set_text(status.strip())
+        self.badge_text.set_text(
+            f'STATE: {state_name}  |  LINK: {rate_hz:4.1f} Hz {link_state}  '
+            f'|  {telemetry.packet_count} pkts'
+        )
 
-        # Alert colours: red (abort / lost link / low battery), then yellow
-        # (stale link), then green (takeoff / hover)
+        status = (
+            f"ROLL {latest['roll']:+6.1f} deg   PITCH {latest['pitch']:+6.1f} deg   "
+            f"ALT {latest['altitude']:5.2f} m   THROTTLE {latest['throttle'] * 100:5.1f}%\n"
+            f"BATTERY {battery_str}   TIME {latest['time']:6.1f} s   "
+            f"BAD FRAMES {telemetry.bad_frames}"
+        )
+        self.status_text.set_text(status)
+
+        # Alert colours on the badge only: red (abort / lost / low battery),
+        # yellow (stale), per-state colour otherwise.
         if latest['state'] == 6 or link_state == 'LOST' or low_battery:
-            bg, fg = '#ffcccc', 'red'
+            style = ('#fbdada', '#d1495b', '#7a1522')
         elif link_state == 'STALE':
-            bg, fg = '#fff3b0', 'goldenrod'
-        elif latest['state'] in [2, 3]:  # TAKEOFF or HOVER
-            bg, fg = '#ccffcc', 'green'
+            style = ('#fff3c4', '#e0b74a', '#6b4e00')
         else:
-            bg, fg = 'white', 'black'
-        self.fig.patch.set_facecolor(bg)
-        self.status_text.set_color(fg)
-            
+            style = self.STATE_STYLES.get(state_name, ('#e4e4e2', '#b5b5b0', '#333333'))
+
+        if style != self._badge_style:
+            self.badge_text.get_bbox_patch().set_facecolor(style[0])
+            self.badge_text.get_bbox_patch().set_edgecolor(style[1])
+            self.badge_text.set_color(style[2])
+            self._badge_style = style
+
     def start(self):
         """Start animation"""
-        self.anim = FuncAnimation(self.fig, self.update, interval=100, blit=False)
+        self.anim = FuncAnimation(
+            self.fig, self.update, interval=100, blit=False,
+            cache_frame_data=False
+        )
         plt.show()
 
 # ==================== MAIN ====================
@@ -496,7 +564,7 @@ def main():
     
     # Start real-time plotting
     print("Starting plots...")
-    plotter = RealtimePlotter()
+    plotter = RealtimePlotter(serial_port)
     try:
         plotter.start()
     finally:
